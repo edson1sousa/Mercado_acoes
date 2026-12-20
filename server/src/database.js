@@ -15,6 +15,7 @@ export class GameDatabase {
       state JSON NOT NULL,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB`);
+    await this.pool.execute("DELETE FROM game_rooms WHERE status = 'finished'");
     const [rows] = await this.pool.query('SELECT state FROM game_rooms');
     return rows.map(row => typeof row.state === 'string' ? JSON.parse(row.state) : row.state);
   }
@@ -36,6 +37,10 @@ export class GameDatabase {
       await connection.rollback();
       throw error;
     } finally { connection.release(); }
+  }
+  async deleteRoom(code) {
+    if (!this.pool) return;
+    await this.pool.execute('DELETE FROM game_rooms WHERE code = ?', [code]);
   }
   async close() { if (this.pool) await this.pool.end(); }
 }

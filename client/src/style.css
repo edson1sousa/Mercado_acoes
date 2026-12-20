@@ -24,3 +24,14 @@
 .result-position { color:#a78bfa; font-weight:800; }
 .offline-tag { color:#f59e0b; font-size:10px; font-weight:500; }
 @media(max-width:700px){.result-row{grid-template-columns:30px 1fr auto;gap:7px}.result-row span:nth-of-type(2),.result-row span:nth-of-type(3){display:none}.result-row strong{font-size:13px}}
+
+/* Configuração flexível da partida e retorno das negociações */
+.setup-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 14px;text-align:left}
+.setup-fields label{display:flex;flex-direction:column;gap:6px;color:#9aa9bc;font-size:10px;line-height:1.35}
+.setup-fields input{width:100%;min-width:0;padding:10px 8px;font:600 14px 'DM Mono';font-variant-numeric:tabular-nums}
+.danger{background:#562331;color:#ffd7df;border:1px solid #9b4055;border-radius:9px;padding:12px 14px;font-weight:750;cursor:pointer}
+.end-room{margin-top:14px}
+.trade-success{margin-top:13px;padding:12px 14px;border:1px solid rgba(74,222,128,.4);border-radius:9px;background:rgba(22,101,52,.2);color:#a7f3c0;font-size:12px;line-height:1.5;font-weight:650}
+.quantity-input{width:100%;padding:12px 14px;border:1px solid #34445a;border-radius:9px;background:#0b1421;color:#fff;font:600 18px 'DM Mono';font-variant-numeric:tabular-nums;appearance:textfield;-moz-appearance:textfield}
+.quantity-input::-webkit-inner-spin-button,.quantity-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+@media(max-width:540px){.setup-fields{grid-template-columns:1fr 1fr}.setup-fields label:last-child{grid-column:1/-1}.quantity-input{font-size:20px;min-height:48px}}

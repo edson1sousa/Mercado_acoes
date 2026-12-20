@@ -7,10 +7,13 @@ import { GameStore } from './game.js';
 import { GameDatabase } from './database.js';
 
 const app = express();
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || true }));
+const allowedOrigins = (process.env.CLIENT_ORIGIN || '')
+  .split(',').map(origin => origin.trim()).filter(Boolean);
+const corsOrigin = allowedOrigins.length ? allowedOrigins : true;
+app.use(cors({ origin: corsOrigin }));
 app.use(express.json());
 const httpServer = createServer(app);
-const io = new Server(httpServer, { cors: { origin: process.env.CLIENT_ORIGIN || true, methods: ['GET','POST'] } });
+const io = new Server(httpServer, { cors: { origin: corsOrigin, methods: ['GET', 'POST'] } });
 const store = new GameStore();
 const database = new GameDatabase();
 let saveQueue = Promise.resolve();
@@ -28,8 +31,8 @@ const emitRoom = room => {
 const fail = (socket, event, error) => socket.emit(event, { ok: false, message: error.message || 'Ocorreu um erro.' });
 
 io.on('connection', socket => {
-  socket.on('host:create', ({ name } = {}, cb = () => {}) => {
-    try { const room = store.createRoom(socket.id, String(name || 'Administrador')); socket.join(room.code); cb({ ok:true, code:room.code, hostToken:room.hostToken, state:store.publicState(room) }); emitRoom(room); }
+  socket.on('host:create', ({ name, settings } = {}, cb = () => {}) => {
+    try { const room = store.createRoom(socket.id, String(name || 'Administrador'), settings || {}); socket.join(room.code); cb({ ok:true, code:room.code, hostToken:room.hostToken, state:store.publicState(room) }); emitRoom(room); }
     catch (e) { cb({ok:false,message:e.message}); }
   });
   socket.on('host:resume', ({ code, token } = {}, cb = () => {}) => {
@@ -44,12 +47,23 @@ io.on('connection', socket => {
     try { const { room, player } = store.resumePlayer(code, token, socket.id); socket.join(room.code); cb({ok:true, playerId:player.id, state:store.publicState(room), privateData:store.privateState(room, player.id)}); emitRoom(room); }
     catch (e) { cb({ok:false,message:e.message}); }
   });
+  socket.on('host:end', async ({ code } = {}, cb = () => {}) => {
+    try {
+      const room = store.get(code);
+      if (!room || room.hostSocketId !== socket.id) throw new Error('Apenas o administrador pode encerrar a partida.');
+      io.to(room.code).emit('room:ended', { code: room.code, message: 'O administrador encerrou a partida. Uma nova sala pode ser criada.' });
+      store.rooms.delete(room.code);
+      await saveQueue;
+      await database.deleteRoom(room.code);
+      cb({ ok: true });
+    } catch (e) { cb({ ok: false, message: e.message }); }
+  });
   socket.on('host:start', ({ code } = {}, cb = () => {}) => {
     try { const room = store.get(code); if (!room || room.hostSocketId !== socket.id) throw new Error('Apenas o administrador pode iniciar.'); store.start(room); cb({ok:true}); emitRoom(room); }
     catch (e) { cb({ok:false,message:e.message}); }
   });
   socket.on('trade', ({ code, companyId, side, quantity } = {}, cb = () => {}) => {
-    try { const room = store.get(code); if (!room || !room.players.some(p => p.id === socket.id)) throw new Error('Você não pertence a esta sala.'); store.trade(room, socket.id, companyId, side, Number(quantity)); cb({ok:true}); emitRoom(room); }
+    try { const room = store.get(code); if (!room || !room.players.some(p => p.id === socket.id)) throw new Error('Você não pertence a esta sala.'); const receipt = store.trade(room, socket.id, companyId, side, Number(quantity)); cb({ok:true, receipt}); emitRoom(room); }
     catch (e) { cb({ok:false,message:e.message}); }
   });
   socket.on('player:clue', ({ code, companyId } = {}, cb = () => {}) => {

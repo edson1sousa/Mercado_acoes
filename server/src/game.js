@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 const STARTING_CASH = 100000;
 const STARTING_PRICE = 10000;
-const MAX_PLAYERS = 4;
-const MAX_ROUNDS = 10;
-const ROUND_SECONDS = 30;
+const DEFAULT_MAX_PLAYERS = 4;
+const DEFAULT_MAX_ROUNDS = 10;
+const DEFAULT_ROUND_SECONDS = 30;
 
 const COMPANY_TEMPLATES = [
   { id: 'aurora', name: 'Aurora Energia', symbol: 'AUR', color: '#eab308', rule: 'volume', secret: 'O preço sobe quando o volume negociado na rodada é par e cai quando é ímpar.', clue: 'Observe a quantidade total de ações negociadas, não apenas o número de compradores.' },
@@ -21,15 +21,19 @@ const MARKET_EVENTS = [
 ];
 const makeCode = () => Math.random().toString(36).slice(2, 6).toUpperCase();
 const makeToken = () => randomBytes(24).toString('hex');
+const boundedInt = (value, fallback, min, max) => { const n = Number(value); return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fallback; };
 
 export class GameStore {
   constructor() { this.rooms = new Map(); }
   snapshot() { return [...this.rooms.values()].map(room => ({ ...room, hostSocketId: null, players: room.players.map(p => ({ ...p, id: null, connected: false })) })); }
-  restore(rows) { for (const data of rows || []) { const room = { ...data, round: Math.min(data.round || 0, MAX_ROUNDS), maxRounds: MAX_ROUNDS, roundSeconds: ROUND_SECONDS, roundEndsAt: data.status === 'playing' ? Date.now() + ROUND_SECONDS * 1000 : data.roundEndsAt, hostSocketId: null, players: (data.players || []).map(p => ({ ...p, id: null, connected: false })) }; this.rooms.set(room.code, room); } }
-  createRoom(hostSocketId, hostName = 'Administrador') {
+  restore(rows) { for (const data of rows || []) { if (data.status === 'finished') continue; const maxRounds = boundedInt(data.maxRounds, DEFAULT_MAX_ROUNDS, 1, 30); const roundSeconds = boundedInt(data.roundSeconds, DEFAULT_ROUND_SECONDS, 10, 300); const room = { ...data, round: Math.min(data.round || 0, maxRounds), maxPlayers: boundedInt(data.maxPlayers, DEFAULT_MAX_PLAYERS, 2, 12), maxRounds, roundSeconds, roundEndsAt: data.status === 'playing' ? Date.now() + roundSeconds * 1000 : data.roundEndsAt, hostSocketId: null, players: (data.players || []).map(p => ({ ...p, id: null, connected: false })) }; this.rooms.set(room.code, room); } }
+  createRoom(hostSocketId, hostName = 'Administrador', settings = {}) {
+    const maxPlayers = boundedInt(settings.maxPlayers, DEFAULT_MAX_PLAYERS, 2, 12);
+    const maxRounds = boundedInt(settings.maxRounds, DEFAULT_MAX_ROUNDS, 1, 30);
+    const roundSeconds = boundedInt(settings.roundSeconds, DEFAULT_ROUND_SECONDS, 10, 300);
     let code; do { code = makeCode(); } while (this.rooms.has(code));
     const companies = COMPANY_TEMPLATES.map(c => ({ ...c, price: STARTING_PRICE, history: [STARTING_PRICE], lastChange: 0 }));
-    const room = { code, status: 'lobby', round: 0, maxRounds: MAX_ROUNDS, roundSeconds: ROUND_SECONDS, roundEndsAt: null, hostSocketId, hostToken: makeToken(), hostName, players: [], companies, orders: [], createdAt: Date.now(), revealedRules: 0, lastEvent: null, marketHistory: [], clueCost: 5000, finalResults: null };
+    const room = { code, status: 'lobby', round: 0, maxPlayers, maxRounds, roundSeconds, roundEndsAt: null, hostSocketId, hostToken: makeToken(), hostName, players: [], companies, orders: [], createdAt: Date.now(), revealedRules: 0, lastEvent: null, marketHistory: [], clueCost: 5000, finalResults: null };
     this.rooms.set(code, room); return room;
   }
   get(code) { return this.rooms.get(String(code || '').toUpperCase()); }
@@ -37,7 +41,7 @@ export class GameStore {
     const room = this.get(code);
     if (!room) throw new Error('Sala não encontrada.');
     if (room.status !== 'lobby') throw new Error('A partida já começou.');
-    if (room.players.length >= MAX_PLAYERS) throw new Error('A sala já está completa.');
+    if (room.players.length >= room.maxPlayers) throw new Error('A sala já está completa.');
     const cleanName = String(name || '').trim().slice(0, 18);
     if (!cleanName) throw new Error('Informe seu nome.');
     if (room.players.some(p => p.name.toLowerCase() === cleanName.toLowerCase())) throw new Error('Esse nome já está em uso.');
@@ -54,7 +58,7 @@ export class GameStore {
     room.hostSocketId = socketId; return room;
   }
   publicState(room) {
-    return { code: room.code, status: room.status, round: room.round, maxRounds: room.maxRounds || MAX_ROUNDS, roundSeconds: room.roundSeconds || ROUND_SECONDS, roundEndsAt: room.roundEndsAt, maxPlayers: MAX_PLAYERS,
+    return { code: room.code, status: room.status, round: room.round, maxRounds: room.maxRounds || DEFAULT_MAX_ROUNDS, roundSeconds: room.roundSeconds || DEFAULT_ROUND_SECONDS, roundEndsAt: room.roundEndsAt, maxPlayers: room.maxPlayers || DEFAULT_MAX_PLAYERS,
       players: room.players.map(p => ({ id: p.id, name: p.name, connected: !!p.connected, cash: p.cash, portfolio: p.portfolio, netWorth: p.cash + room.companies.reduce((s,c) => s + (p.portfolio[c.id] || 0) * c.price, 0) })),
       companies: room.companies.map(({id,name,symbol,color,price,history,lastChange}) => ({id,name,symbol,color,price,history,lastChange})),
       revealedRules: room.revealedRules, lastEvent: room.lastEvent, marketHistory: room.marketHistory.slice(-30),
@@ -67,7 +71,7 @@ export class GameStore {
       rules: room.companies.filter((c,i) => i < room.revealedRules).map(c => ({ companyId: c.id, text: c.secret })) };
   }
   start(room) {
-    if (room.players.length !== MAX_PLAYERS || room.players.some(p => !p.connected || !p.id)) throw new Error(`São necessários ${MAX_PLAYERS} jogadores conectados para iniciar.`);
+    if (room.players.length !== room.maxPlayers || room.players.some(p => !p.connected || !p.id)) throw new Error(`São necessários ${room.maxPlayers} jogadores conectados para iniciar.`);
     room.status = 'playing'; room.round = 1; room.roundEndsAt = Date.now() + room.roundSeconds * 1000;
     room.marketHistory.push({ round: 1, text: 'A negociação começou. O mercado está aberto.' });
   }
@@ -83,6 +87,7 @@ export class GameStore {
     else throw new Error('Operação inválida.');
     player.ordersThisRound.push({ companyId, side, quantity });
     room.orders.push({ round: room.round, playerId, publicText: `${player.name} ${side === 'buy' ? 'comprou' : 'vendeu'} ${quantity} ação(ões) de ${company.symbol}.` });
+    return { side, quantity, total, companyName: company.name, symbol: company.symbol, playerName: player.name };
   }
   requestClue(room, playerId, companyId) {
     if (room.status !== 'playing') throw new Error('As pistas ficam disponíveis durante a partida.');
@@ -125,8 +130,8 @@ export class GameStore {
     room.lastEvent = { title: event.title, description: eventText, round: completedRound };
     room.marketHistory.push({ round: completedRound, text: `Rodada ${completedRound} encerrada. ${eventText}` });
     room.players.forEach(p => { p.ordersThisRound = []; });
-    room.round = nextRound; room.revealedRules = Math.min(7, Math.floor(nextRound * 7 / MAX_ROUNDS));
-    if (room.round > MAX_ROUNDS) { room.status = 'finished'; room.round = MAX_ROUNDS; room.roundEndsAt = null; room.finalResults = this.results(room); room.marketHistory.push({ round: MAX_ROUNDS, text: `Partida encerrada após ${MAX_ROUNDS} rodadas. Patrimônio final calculado.` }); }
+    room.round = nextRound; room.revealedRules = Math.min(7, Math.floor(nextRound * 7 / room.maxRounds));
+    if (room.round > room.maxRounds) { room.status = 'finished'; room.round = room.maxRounds; room.roundEndsAt = null; room.finalResults = this.results(room); room.marketHistory.push({ round: room.maxRounds, text: `Partida encerrada após ${room.maxRounds} rodadas. Patrimônio final calculado.` }); }
     else room.roundEndsAt = Date.now() + room.roundSeconds * 1000;
   }
   results(room) {
